@@ -1,0 +1,936 @@
+---
+title: "11474269_PCHN63112"
+author: '11474269'
+date: "2024-03-05"
+output: html_document
+---
+```{r, message=FALSE}
+library(lme4) # model building
+library(lmerTest) # getting estimated p-value for parameter estimate
+library(performance) # checking assumptions 
+library(emmeans) # pairwise comparisons
+library(fitdistrplus) # generate Cullen and Frey graphs to visualise distribution patterns of our data
+library(visdat) # visualising missing data 
+library(broom) # tidying model output
+library(naniar) # visualising missing data
+library(UpSetR) # visualising missing data
+library(Hmisc) # to use stat_summary function in data visualisation
+library(DHARMa) # gamma model assumption check
+library(pheatmap) # to create heatmaps for individual level data analysis
+library(tidyverse)
+```
+
+# Q1 
+
+## Read Q1 data
+```{r,message=FALSE}
+q1_raw <- read_csv("assignment1_data1(1).csv")
+```
+
+## Visualising missing data
+```{r}
+gg_miss_which(q1_raw) 
+# using gg_miss_which to detect whether there is missing data in each column or not. Black blocks indicate that there is no missing data while grey ones indicate the presence of missing data. 
+# In this case, it is shown that there is no missing data in this data set, therefore no further exploration is required. 
+# in the cases that missing data are present in data set, gg_miss_case_cumsum(data) can be used to detect cumulative number of missing data, from the top row to the bottom; visdat::vis_miss(data) or UpSetR::gg_miss_upset(data) can be used to detect missing data in each column.
+
+
+# In this case, no missing data is detected in our data.
+```
+
+## Data wrangling
+```{r}
+head(q1_raw)
+# have a look at the top few columns of this data set and make it a tibble so it is structured and easier to look at. I can also a) have a look at each column and see if, say, factors are factors, dbls are dbls, and to see if they need further mutating, b) gain insights into the format of the data (i.e. long or wide) to see if it needs to be converted (i am looking for long format here based on the principle that each observation takes a row), c) find out if column names need to be changed or values need to be recoded to facilitate further analysis.
+
+#so now, the format is okay (long), the columns are named mainly fine, apart from the "DV", which should be Reaction time or RT so it is clearer. The subject, item and condition need to be converted into factors to avoid errors in data visualisation and mixed effect model building.
+
+q1_tidy <- q1_raw %>%
+mutate(condition = as.factor(condition), 
+       subj = as.factor(subj),
+       item = as.factor(item)) %>% # converting those into factors
+rename(Condition = condition,
+       RT = DV) # changing the column name
+  
+  
+head(q1_tidy) # have a look at the data again to double-check whether those changes are actually made.
+
+```
+## Data summarisation
+```{r}
+# summarizing RT for each condition
+
+q1_sum <- q1_tidy %>%
+
+group_by(Condition) %>% # group by conditions
+
+summarise(meanRT = mean(RT), 
+          sdRT = sd(RT),
+          maxRT = max(RT),
+          minRT = min(RT)) %>% # summarizing mean, sd, max and min to see the potential difference between groups and whether there are extreme values.
+ungroup()
+
+q1_sum 
+```
+
+
+
+## Data visualisation 
+Here, I am generating a violin-box plots first to visualise general distribution pattern and a heatmap to delve deeper into the data on the individual level (based both on Subject and item). Since there is no predefined or conceptual background provided to evaluate which model should we build or should we include random effects, i chose to look into the response on individual level to visualise individual differences.
+
+### Violin-box plots
+```{r}
+
+q1_tidy %>%
+  ggplot(aes(x = Condition, y = RT, fill = Condition)) + #aes defines aesthetic mappings, setting Condition as the x-axis and RT as the y-axis. "fill =" is also mapped to Condition so that the colour fill of the plots will vary by the Condition variable
+  geom_violin(trim = FALSE,
+              alpha = 0,
+              show.legend = FALSE) + #adding a violin plot. "trim = FALSE" allows the violin plot to extend the full range of the data rather than trimming to the range of the kernel density estimation. Setting alpha = 0 makes the violin plot transparent, emphasizing the dots and boxplots. show.legend = FALSE shut down the legend since the legend would be redundant when the Condition is already indicated by both the x-axis and fill colour.
+  geom_boxplot(position = "dodge",
+               size = .5,
+               width = .3,
+               alpha = .7,
+               show.legend = FALSE) + # adding boxplots to the graph, providing a summary view of the data's distribution, including median and quartiles. The position = "dodge" setting separates the boxplots for each condition, preventing overlap with the violin plots. size = .5 modifies the line thickness of the boxplot, width = .3 adjusts the boxplot width for clarity, alpha = .7 controls the transparency.
+  stat_summary(fun.data = mean_cl_boot,
+               size = .3,
+               show.legend = FALSE) + # create dots to show the means and confidence intervals around the means (mean_cl_boot). 
+  geom_jitter(size = .7,
+              show.legend = FALSE,
+              alpha = .5) + # adding jitters to visualise individual data points which possibly could further indicate the distribution pattern and density
+  scale_y_continuous(name = "Reaction Time") + # setting title of y axis to "Reaction time" using scale_y_continuous, since RT is a continuous variable
+  scale_x_discrete(name = "Condition") + # setting title of y axis to "Condition" based on the fact that condition is discrete
+  theme_classic() # set the theme to classic so it matchs APA style more
+
+```
+
+### Heatmaps for subjects
+Here, I am generating heatmaps to look at the data points on individual level.
+```{r}
+agg_data_subj <- aggregate(RT ~ subj + Condition, data = q1_tidy, mean)
+# aggregating the RT data by subject ('subj') and condition, which also calculates the mean RT for each subject within each condition.
+
+heatmap_data_subj <- reshape2::dcast(agg_data_subj, subj ~ Condition, value.var = "RT")
+# reshaping the aggregated data to have subjects as rows and conditions as columns, using 'dcast' from the 'reshape2' package. 'subj ~ Condition' specifies how data should be reshaped: using 'subj' for rows and 'Condition' for columns. The 'value.var = "RT"' aims to fill the cells with the mean RT values.
+
+pheatmap::pheatmap(as.matrix(heatmap_data_subj[,-1]), 
+                   labels_row = heatmap_data_subj$subj) 
+# Generating a heatmap using the 'pheatmap' package.'as.matrix(heatmap_data[,-1])' converts the data to a matrix and excludes the first column (subject IDs) since it's used for row labels and not part of the data to visualize.'labels_row = heatmap_data$subj' assigns the subject IDs as row labels in the heatmap.
+
+
+
+# We can see that the mean RTs do show some individual differences across conditions. this could further indicate the need of include random effects in the model i am going to build
+```
+
+### Heatmaps for items
+```{r}
+# using same code here with sight changes in naming the data sets to generate a heatmap for items
+agg_data_item <- aggregate(RT ~ item + Condition, data = q1_tidy, mean)
+
+heatmap_data_item <- reshape2::dcast(agg_data_item, item ~ Condition, value.var = "RT")
+
+
+pheatmap::pheatmap(as.matrix(heatmap_data_item[,-1]), 
+                   labels_row = heatmap_data_item$item)
+
+
+
+# Okay, so this also show some differences in reaction time to different items, which also suggests the need to include random effect of item in our model.
+```
+
+## Model building
+
+### LMM
+okay, so now i decide to build a linear mixed effect model, which includes random effects of subject and item across conditions based on the heatmaps and general suggestions in reaction time studies (Kliegl et al., 2011) (I don't know if this model will converge yet)
+```{r}
+q1_lmm <- lmer(RT ~ Condition + #here, lme4::lmer() is the function used to build linear mixed-effects models. The dependent variable here is RT. The ~ symbol indicates that what follows is a formula describing the model's fixed and random effects. Condition here is included as a fixed effect. 
+                 (1 + Condition| item) + #(1 + Condition | item) specifies a random effects structure for item. the "1" is used to include a random intercept for each item, allowing the baseline RT to vary across items. "Condition | item" means that i also allow the effect of Condition to vary randomly across items. this part of the model expects that the impact of Condition on RT might not be consistent for all items.
+                 (1 + Condition | subj), #(1 + Condition | subj) is the same as (1 + Condition | item), introducing random effects of subject.
+     data = q1_tidy) 
+
+
+# okay, so isSingular error indicates that this model can't converge, let't drop random effects using summary()
+```
+
+```{r}
+summary(q1_lmm)
+
+
+# okay, so here we can see that random effect of item in neutral condition has the smallest variance, so let't drop it 
+```
+
+```{r}
+q1_lmm_2 <- lmer(RT ~ Condition + (1 | item) + (1 + Condition | subj),
+     data = q1_tidy) 
+
+# so it still doesn't converge, let's repeat this
+```
+
+```{r}
+summary(q1_lmm_2)
+
+
+#now subject in conditionneutral has the smallest variance, let's drop that as well
+```
+
+
+```{r}
+q1_lmm_3 <- lmer(RT ~ Condition + (1 | item) + (1 | subj),
+     data = q1_tidy) 
+# okay now the model has converged
+
+summary(q1_lmm_3)
+```
+#### Assumption check
+```{r}
+check_model(q1_lmm_3)
+
+# so apparently, normality of residuals has been violated
+```
+
+### Gamma model
+Now, I want to look at the distribution of our data and build a better model
+```{r}
+descdist(q1_tidy$RT)# have a look at the distribution first, using descdist()
+
+# the cullen and frey graph shows that our data is close to lognormal, weibull and gamma. I chose a gamma model based on the general suggestion for reaction time analysis, whereby gamma distribution is identified as common practical reaction time distribution (Schielzeth et al., 2020).
+```
+
+```{r}
+# here we go
+q1_gamma <- glmer(RT ~ Condition + (1 + Condition|item) + (1 + Condition | subj),
+                  data = q1_tidy,
+                  family = Gamma(link = "log")) # here, i added (link = log) since a) the original gamma model couldn't converge b) this can ensures that the variance of the response variable is a function of the mean and helps stabilize the variance of the response variable, since, under this link, a constant variance of the errors in the linear predictor scale corresponds to a constant coefficient of variation in the original scale. Since in this case, the prerequisite of data being strictly positive has been met, it is suitable to build a log-linked gamma model (Wiens, 1999).
+
+summary(q1_gamma)
+```
+
+#### Assumption check
+```{r}
+ypred = predict(q1_gamma) # Predicted values from the model 'q2_gamma' are stored in 'ypred'. the 'predict()' function calculates the predicted values of the response variable for the fitted model.
+
+
+residuals = residuals(q1_gamma, type = 'deviance') # Calculate deviance residuals from the model 'q2_gamma' and store them in 'residuals' (Deviance residuals are a type of residual used for models with a non-Gaussian response distribution).
+
+
+plot(ypred, residuals) # Create a scatter plot of the predicted values against the deviance residuals.This plot is used to assess the fit of the model. i'm looking for any systematic patterns in the residuals
+
+
+
+hist(residuals) # Plot a histogram of the deviance residuals. # For a well-fitted model, we would expect the residuals to be approximately normally distributed around 0.
+
+# this looks quite good
+```
+
+#### Likelihood ratio test
+```{r}
+#Okay, now i wish to perform a likelihood ratio test (LRT) to see if the inclusion of predictors (condition in this case) adds to the fit of the model. 
+
+q1_gamma_null <- glmer(RT ~ (1 + Condition|item) + (1 + Condition | subj),
+                       family = Gamma(link = "log"),
+                      data = q1_tidy) # This null model is similar to q1_gamma but excludes the fixed effect of Condition. It serves as a null hypothesis model, positing that reaction times do not vary systematically with condition, taken into account the random variability across items and subjects.
+
+anova(q1_gamma, q1_gamma_null) #using anova() to compare the full model (q1_gamma) with the null model (q1_gamma_null). it computes two likelihoods: one for each model under the assumption that the data are the same for both. It would then calculates a test statistic from the ratio of these likelihoods, which follows a chi-square distribution under the null hypothesis (Li & Babu, 2019).
+
+
+#Okay, now we have the AIC, BIC, loglink and the p value. It seems that AIC is lower for the full model compared to the null model, suggesting that the full model provides a better fit. BIC, however, is lower for the null model. it is suggested that a difference in AIC a) <2 provides no support, b) 4-7 provides slight support c) >10 indicates strong support (Anderson & Burnham, 2004). A difference of 2-6 in BICs indicates okay support for the model comparison (Raftery, 1999). 
+#In this case, the full model wins shows slightly better fit due to the significant p value. Therefore, I am going to report it.
+```
+
+#### Pairwise comparison
+```{r}
+emmeans(q1_gamma, pairwise ~ "Condition") # i chose tukey as adjust method since it is argued to have more power in terms of reducing type 2 error rate.
+
+
+#The pairwise comparisons, adjusted for multiple testing using the Tukey method, reveal a statistically significant difference between the Negative and Positive conditions, with participants took longer to react in the Positive context. The differences between Negative vs. Neutral and Neutral vs. Positive conditions are not found significant, indicating that the impact of condition on reaction times may primarily be between the Negative and Positive conditions.
+```
+
+##### Reaction times (RT, measured in millisecond) were analyzed to investigate the effect of three contexts (Negative, Neutral, Positive) on participants' responses. We fitted a Gamma generlised linear mixed-effects model (GLMM) using the `lme4` package in R (v.1.1–27.1). The model included fixed effects for condition, and random intercept as well as slopes for subjects and items to account for repeated measures and variability across items and subjects. Model comparison was performed using a likelihood ratio test to assess the significance of the effect of context. Pairwise comparisons among conditions were adjusted for multiple testing using Tukey's method. The likelihood ratio test indicated that including context as a fixed effect significantly improved model fit (χ²(2) = 13.473, p = 0.001), suggesting that the context has a significant effect on reaction times. The pairwise comparisons using Tukey's correction for multiple comparisons showed a significant difference between the Negative and Positive conditions (Δ = -0.18, SE = 0.06, p = .008), indicating longer reaction times in the Positive condition compared to the Negative condition. However, no significant differences were observed between Negative and Neutral (Δ = -0.10, SE = 0.06, p = .249) or Neutral and Positive conditions (Δ = -0.08, SE = 0.07, p = .446).
+
+
+# Q2
+
+## Read q2 data
+```{r, message=FALSE}
+q2_raw <- read_csv("assignment1_data2(1).csv")
+```
+
+## Have a look at q2 data
+```{r}
+as_tibble(glimpse(q2_raw)) #glimpse() can provide a relatively thorough and clean look at the data, which is my favorite
+# here, I also used as_tibble() to further clean the output
+
+# also, the data looks very good in terms of column names and format. Some variables need to be converted into factors.
+```
+
+## Exploraing missing data
+```{r}
+n_var_miss(q2_raw) #using n_var_miss() to detect if there is any missing data in this data set, if so, how many.
+
+
+#looks like there isn't any missing data in this data set.
+```
+
+## Data wrangling
+```{r}
+q2_tidy <- q2_raw %>%
+  mutate(across(Subject:FaceExpression, as.factor)) #using across() to select column from "Subject" to "FaceExpression" and convert them all into factors. i think across() is very handy and becoming more and more popular. it can be used in a more advanced level as well.
+
+as.tibble(glimpse(q2_tidy)) #have a look again
+
+
+#okay, so it's all okay now
+``` 
+
+
+## Data summarisation
+```{r}
+q2_summary <- q2_tidy %>%
+  group_by(StoryEmotion, FaceExpression) %>%
+  summarise(meanRT = mean(RT),
+            sdRT = sd(RT)) %>% # here, i am just calculating means and sds for Reaction time in each condition in a boring way.
+  ungroup()
+```
+
+## Data visualisation
+```{r}
+# here, i want to define a flat violin function using ggplot2:ggproto(), so I can have a lovely and trendy raincloud plot. I used similar codes in previous assignments since i can't change this too much in terms of defining this raincloud plot. The code is suggested in one study (Allen et al., 2021). 
+
+"%||%" <- function(a, b) { 
+  if (!is.null(a)) a else b # lets define a fallback operator to use an alternative value if the primary is NULL. Return 'a' if it's not NULL, otherwise 'b'
+}
+
+
+geom_flat_violin <- function(mapping = NULL, 
+                             data = NULL, 
+                             stat = "ydensity",
+                             position = "dodge", 
+                             trim = TRUE, 
+                             scale = "area",
+                             show.legend = NA, 
+                             inherit.aes = TRUE, ...) {# custom function to create flat violin plots with ggplot2 
+  layer( # adds a new layer to the plot
+    data = data, #data frame containing variables mapped to aesthetics
+    mapping = mapping, # aesthetic mappings created via aes or aes_
+    geom = GeomFlatViolin, #custom geom defined below
+    position = position, #adjusting position to avoid overlapping violins
+    show.legend = show.legend, # determining if this layer should appear in the legend
+    inherit.aes = inherit.aes, # whether to inherit global plot aesthetics
+    stat = stat, #using 'ydensity' to compute density estimates
+    params = list(
+      trim = trim, #trim tails of density to range of data
+      scale = scale, # how to scale the violins
+      ... # additional parameters
+    )
+  )
+}
+
+# ggproto object for custom flat violin geom
+GeomFlatViolin <-
+  ggproto("Violinist", Geom, # inherits from Geom
+          setup_data = function(data, params) { # prepare data for drawing
+            data$width <- data$width %||% # Ensure width is defined, with a default
+              params$width %||% (resolution(data$x, FALSE) * 0.9)
+            
+            # define bounding rectangle for each group
+            data %>%
+              group_by(group) %>%
+              mutate(ymin = min(y), # minimum y value
+                     ymax = max(y), # maximum y value
+                     xmin = x, # minimum x value (left side of violin)
+                     xmax = x + width / 2) # maximum x value (right side of violin)
+            
+          },
+          
+          draw_group = function(data, panel_scales, coord) { # draw each group
+            
+            data <- transform(data, xminv = x, xmaxv = x + violinwidth * (xmax - x)) # determine the points for drawing the flat violin
+            
+            
+            newdata <- rbind(plyr::arrange(transform(data, x = xminv), y),
+                             plyr::arrange(transform(data, x = xmaxv), -y)) # sort data to draw outline correctly
+            
+            
+            newdata <- rbind(newdata, newdata[1,]) # close the polygon by repeating the first point at the end
+            
+            
+            ggplot2:::ggname("geom_flat_violin", GeomPolygon$draw_panel(newdata, panel_scales, coord)) # Draw the flat violin shape
+          },
+          
+          draw_key = draw_key_polygon, # function to draw the key in the legend
+          
+          default_aes = aes(weight = 1, 
+                            colour = "grey20", 
+                            fill = "white", 
+                            size = 0.5,
+                            alpha = NA, 
+                            linetype = "solid"), # default aesthetic settings for my violin
+          
+          required_aes = c("x", "y") # aesthetics required for this geom
+  )
+
+
+# so now im going to create the actual plot
+ggplot(q2_tidy, aes(x = StoryEmotion:FaceExpression, 
+                    y = RT, 
+                    fill = StoryEmotion:FaceExpression)) +
+  
+  geom_flat_violin(position = position_nudge(x = .25, y = 0), # Add flat violin plots to show the distribution of Reaction Times (RT) for each StoryEmotion-FaceExpression combination
+                   trim = FALSE, 
+                   alpha = 0.6) + #positionally nudge for clarity, no trim, with some transparency
+  #
+  geom_jitter(aes(color = StoryEmotion:FaceExpression), 
+              width = .2, 
+              size = .5, 
+              alpha = .4, 
+              show.legend = FALSE) + #overlay jittered points to visualize individual data points. Adjusted width and alpha for visibility. legend hidden in this case
+  geom_boxplot(width = .2, 
+               alpha = 0.5, 
+               fatten = NULL) + #  Include boxplots to summarize the data distribution with median and quartiles. Specify width and transparency, with fatten parameter set to NULL to remove on median line
+  
+  stat_summary(fun = "mean", 
+               geom = "point",
+               position = position_dodge(width = 0.25)) + # adding points to represent the mean of RTs, providing a clear central tendency reference. Position dodged to avoid overlap
+  
+  stat_summary(fun.data = "mean_se", 
+               geom = "errorbar", 
+               width = .1,
+               position = position_dodge(width = 0.3)) + # # Include error bars to show the mean ± standard error, offering insight into the data's variability. and again, dodged for clarity
+  
+  scale_colour_viridis_d(option = "H") + 
+  scale_fill_viridis_d(option = "H") + # apply viridis color scale for both line color and fill, ensuring aesthetically pleasing and accessible visuals
+  
+  scale_y_continuous(name = "Reaction time (ms)") + # Set a continuous scale for the y-axis and label it to reflect the data being shown (Reaction Time in milliseconds)
+  
+  coord_flip() + # Flip the coordinates to horizontal orientation for a more intuitive layout of violin plots and associated data
+  
+  theme_minimal() # apply a minimal theme for my clean, uncluttered presentation
+
+
+
+# Based on the plots, it seems that conditions that have inconsistent story emotion and face expressions tend to have a higher mean RT (potential interaction?)
+```
+
+
+```{r}
+# Now I wish to do an other plot which can show the pattern in a clearer way (put consistent conditions together, i.e. fear_fear, anger_anger)
+
+
+# first, define a split violin so i can put half violins in the plot i created above together. I used this code in previous assignment as well since this can't be changed too much due to its function. Similar code is also suggested by Allen et al. (2021).
+GeomSplitViolin <- ggproto(
+  "GeomSplitViolin", 
+  GeomViolin, # let's define a new ggproto object for a custom geom called "GeomSplitViolin"
+
+ 
+  draw_group = function(self, data, ..., draw_quantiles = NULL) {  # I am saying that the draw_group function is responsible for drawing the split violin. It takes the standard parameters passed to any ggplot2 geom's draw_group function
+  
+    
+    data <- transform(data, 
+                      xminv = x - violinwidth * (x - xmin), 
+                      xmaxv = x + violinwidth * (xmax - x)) # transform the data to create two halves of the violin plot. The transformation adjust the 'x' positions to be offset by a 'violinwidth' to the left and right from the center 'x'
+    
+    
+    grp <- data[1,'group'] # determine the group (even or odd) that the current violin represents
+    
+   
+    newdata <- plyr::arrange(
+      transform(data, x = if(grp%%2==1) xminv else xmaxv), 
+      if(grp%%2==1) y else -y  # Arrange the data for the current group to ensure that the violin is split. If the group is odd, use the left side; if even, use the right side.
+    )
+    
+  
+    newdata <- rbind(newdata[1, ], newdata, newdata[nrow(newdata), ], newdata[1, ])   # binding the first and last row to the newdata and then close the polygon by duplicating the first row. This ensures that the polygon is complete and closed
+    
+    
+    newdata[c(1,nrow(newdata)-1,nrow(newdata)), 'x'] <- round(newdata[1, 'x'])  # adjust the x values to be integers, ensuring clean, crisp lines in the plot
+    
+   
+    if (length(draw_quantiles) > 0 & !scales::zero_range(range(data$y))) {
+      stopifnot(all(draw_quantiles >= 0), all(draw_quantiles <= 1))  #if quantiles are to be drawn (specified by the 'draw_quantiles' parameter), and the range of y is non-zero, then calculate and draw the quantiles.
+      
+      
+      quantiles <- ggplot2:::create_quantile_segment_frame(data, draw_quantiles) # create the data frame for the quantiles
+      
+
+      aesthetics <- data[rep(1, nrow(quantiles)), setdiff(names(data), c("x", "y")), drop = FALSE]
+      aesthetics$alpha <- rep(1, nrow(quantiles))       # extracting aesthetics settings, replicating them for the number of quantiles, and setting the alpha to ensure the quantile lines are visible.
+      
+      
+      both <- cbind(quantiles, aesthetics) # combining the quantiles data with the aesthetics data
+      
+     
+      quantile_grob <- GeomPath$draw_panel(both, ...)  # draw the quantile segments
+      
+      
+      ggplot2:::ggname("geom_split_violin", 
+                       grid::grobTree(GeomPolygon$draw_panel(newdata, ...), quantile_grob)) # combining the violin plot with the quantile segments and assign a name to the combined plot
+    } else {
+      
+      ggplot2:::ggname("geom_split_violin", GeomPolygon$draw_panel(newdata, ...)) # if no quantiles are to be drawn, just create the split violin plot without quantiles
+    }
+  }
+)
+
+geom_split_violin <- function (mapping = NULL, 
+                               data = NULL, 
+                               stat = "ydensity", # the statistical transformation to use on the data
+                               position = "identity", # the position adjustment to use
+                               ..., # additional arguments
+                               draw_quantiles = NULL, # whether to draw quantiles and which ones
+                               trim = TRUE, # whether to trim the tails of the density
+                               scale = "area", # how to scale the violins (by area or count)
+                               na.rm = FALSE, # whether to remove missing values
+                               show.legend = NA, # whether to show this geom in the legend
+                               inherit.aes = TRUE) { # whether to inherit global aesthetics
+  layer(data = data, 
+        mapping = mapping, 
+        stat = stat, 
+        geom = GeomSplitViolin, 
+        position = position, 
+        show.legend = show.legend, 
+        inherit.aes = inherit.aes, 
+        params = list(trim = trim, 
+                      scale = scale, 
+                      draw_quantiles = draw_quantiles, 
+                      na.rm = na.rm, ...) # create the layer with all the specified parameters and the custom geom
+  )
+}
+
+```
+
+```{r}
+# okay, then I am going to group consistent conditions together
+
+q2_tidy <- q2_tidy %>%
+  mutate(consistency = case_when(StoryEmotion == FaceExpression ~ "consistent",  # If StoryEmotion is equal to FaceExpression, consistency gets "consistent"
+                                 TRUE ~ "inconsistent")) # otherwise it gets "inconsistent"
+
+```
+
+```{r}
+# this code is identical to the one i used to generate raincloud plots, apart from the geom "split_violin"
+
+ggplot(q2_tidy, aes(x = consistency, y = RT, fill = StoryEmotion:FaceExpression))+
+  geom_split_violin(trim = FALSE, alpha = .3) +
+  geom_boxplot(width = .2, 
+               alpha = .5,
+               position = position_dodge(.25)) +
+  scale_fill_viridis_d(option = "E") +
+  stat_summary(fun = "mean", 
+               geom = "point",
+               position = position_dodge(width = 0.25)) +
+  stat_summary(fun.data = "mean_se", 
+               geom = "errorbar", 
+               width = .15,
+               position = position_dodge(width = 0.25)) +
+  scale_fill_viridis_d(option = "H") +
+  scale_x_discrete(name = "Consistency") +
+  scale_y_continuous(name = "Reaction Time") +
+  theme_minimal()
+
+
+# yah, it looks like the mean and medians are both higher for conditions with story emotion and face expression yes. But, we have another issue, which is the outliers. They look like they have a huge impact on the mean and the overall distribution. 
+```
+
+
+## Outlier exclusion (Berger & Kiefer, 2021)
+```{r}
+# Since we don't have any predefined outlier exclusion approach (which we should have), and that we seem to have loads of ridiculously significant outliers, I am thinking adopt the recommended exclusion criteria: 
+#1. no reaction time below 100ms (Wickham & Wickham, 2016).
+#2. set ±2 standard deviations (SDs) as cutoff points, which is suggested in a recent simulation study when compared to other methodes, including Tukey exlucsion approach,” Median Absolute Deviation (MAD) and adjusted MAD (Berger & Kiefer, 2021).
+
+# the code can be: 
+
+q2_outlier_removed <- q2_tidy %>%
+  inner_join(q2_summary, 
+             join_by(StoryEmotion, FaceExpression)) %>% #joining the summary data we have got and the full data for facilitating data exclusion based on the sds and means.
+  filter(RT >= meanRT - 2 * sdRT,
+         RT <= meanRT + 2 * sdRT) %>%  # then set a filter to exclude data outside of our cutoff lines
+  select(-c(meanRT, sdRT))
+
+
+# then we can build the same violins using the data with outliers removed to have a look
+
+ggplot(q2_outlier_removed, aes(x = consistency, y = RT, fill = StoryEmotion:FaceExpression))+
+  geom_split_violin(trim = FALSE, alpha = .3) +
+  geom_boxplot(width = .2, 
+               alpha = .5,
+               position = position_dodge(.25)) +
+  scale_fill_viridis_d(option = "E") +
+  stat_summary(fun = "mean", 
+               geom = "point",
+               position = position_dodge(width = 0.25)) +
+  stat_summary(fun.data = "mean_se", 
+               geom = "errorbar", 
+               width = .15,
+               position = position_dodge(width = 0.25)) +
+  scale_fill_viridis_d(option = "H") +
+  scale_x_discrete(name = "Consistency") +
+  scale_y_continuous(name = "Reaction Time") +
+  theme_minimal()
+
+
+# Okay so it looks slightly better now. However, this is definitely not a good academic practice to exclude data like this since this can increase type 1 error rate (Berger & Kiefer, 2021). We should have predefined criteria for this. On a second thought, this is an assignment without too much background information provided and it is very uncomfortable for me to exclude outliers like this without background information for this study. Therefore, i decide to keep those outliers in our data set first and crack on with building the model. Then i'll check how much influence the outliers can cause using check_model().
+```
+
+## Linear mixed model (LMM)
+```{r}
+
+contrasts(q2_tidy$StoryEmotion) <- matrix(c(.5, -.5))
+contrasts(q2_tidy$FaceExpression) <- matrix(c(.5, -.5)) # replacing dummy coding with contrast coding, so we can effectively compare each condition with the average of others rather than individual condition. This can avoid misinterpretation of the fixed effect when the model output gives us significant results on differences between one level in one condition wiht one level in the other.
+
+# here, i am building the maximal model taking into account random effects of subject, vignette and their slopes across conditions. 
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + # this is the fixed effects: main effects and interaction between StoryEmotion and FaceExpression.
+                        (1 + StoryEmotion * FaceExpression | Subject) + #this includes random effects: unique intercepts and slopes for each participant. 1 means random intercepts, "StoryEmotion * FaceExpression | Subject" means random slopes across different conditions
+                        (1 + StoryEmotion * FaceExpression | Vignette), #same here for Vigette
+                      data = q2_tidy) 
+
+
+
+#Oh no, so the model can't converge due to its complexity. Let's gradually drop interaction terms first in this case, which should contribute conceptually less to the model in the case of this stroop task (i guess it is) (Brown, 2021).
+```
+
+
+```{r}
+summary(q2_lmm) 
+
+
+
+#Okay, so interaction from the vignette random effect
+```
+
+
+```{r}
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion + FaceExpression | Vignette), 
+                      data = q2_tidy) 
+
+#Again then
+```
+```{r}
+# i am dropping another interaction term
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion + FaceExpression | Subject) + 
+                        (1 + StoryEmotion + FaceExpression | Vignette), 
+                      data = q2_tidy) 
+
+#oh no, still
+```
+
+```{r}
+# in this case, lets summary the model to decide which one to drop first (having smallest variance)
+summary(q2_lmm) 
+
+
+
+#Okay, so random effect of vignette across levels of face expression
+```
+
+
+```{r}
+# drop it
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion + FaceExpression | Subject) + 
+                        (1 + StoryEmotion | Vignette), 
+                      data = q2_tidy) 
+
+#Still
+```
+
+```{r}
+summary(q2_lmm) 
+
+
+# so slopes of vignette across story emotion levels then
+```
+
+```{r}
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion + FaceExpression | Subject) + 
+                        (1 | Vignette), 
+                      data = q2_tidy) 
+
+# still 
+```
+
+```{r}
+summary(q2_lmm) 
+
+# slopes of subjects across levels of story emotion
+```
+
+```{r}
+q2_lmm <- lmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + FaceExpression | Subject) + 
+                        (1 | Vignette), 
+                      data = q2_tidy) 
+# finally
+
+
+summary(q2_lmm)
+
+
+# we can see that the interaction of story emotion and face expression is significant while main effects of story emotion and face expression are not found to be significant.
+```
+
+### Assumption check
+```{r}
+check_model(q2_lmm, check = c("homogeneity","outliers","qq","vif", "pp_check", "linearity")) #homogeneity: Tests if the variance of residuals is consistent across groups or levels of predictors.  outliers: identifies significantly influential data points. qq: compares the distribution of residuals against a theoretical normal distribution to assess normality. vif: Checks for multicollinearity among predictors, which can inflate variance and affect estimates. pp_check: posterior predictive checks to assess how well the model predicts the observed data. linearity: checking the assumption of linearity. These are suggested by Schielzeth et al. (2020).
+
+
+# It seems that some of our ourliers are indeed influential, just like discussed before. However, i am not going to exclude them since there is no strong conceptual background supporting me. 
+# It seems that, among those assumptions, homoscedasticity and normality have been violated
+```
+
+
+```{r}
+# okay so let's run a Shapiro-Wilk test on this model.
+
+check_normality(q2_lmm)
+
+check_homogeneity(q2_lmm)
+
+
+# those checks indeed showed me the non-normality of residuals and the violation of homoscedasticity. We may want to check the distribution of the data and build the model based on that.
+```
+
+## Generalised Linear mixed model (GLMM)
+
+### Visualising the distribution
+```{r}
+descdist(q2_tidy$RT) #creating a Cullen and Frey graph to visualise the distribution
+
+
+# it looks like our data falls into the shade of beta distribution. However, beta is typically used for variables that are bounded on both sides and have values between 1 and 0. therefore, gamma should be the closest and most appropriate in this case. furthermore, practical reaction time data mostly follow the gamma distribution as well.
+```
+
+### Gamma model
+```{r}
+# i decided to build a gamma model instead. same as before, start with maximal model
+
+
+#q2_gamma <- glmer(RT ~ StoryEmotion * FaceExpression + 
+                        #(1 + StoryEmotion * FaceExpression | Subject) + 
+                        #(1 + StoryEmotion * FaceExpression | Vignette), 
+                  #family = Gamma, # specifying the distribution = gamma
+                      #data = q2_tidy) 
+
+
+
+
+
+# oh no, when i ran this model, it showed me this error: PIRLS loop resulted in NaN value. This means that the model couldn't converge. In this case, we can try to simplify the model just like what i did to the LMM model. 
+# However, this time I wish to try log-linked gamma like what i built in question one, which is particularly useful when modeling count data or skewed continuous data (Wiens, 1999).
+```
+
+### Log-linked Gamma model
+```{r}
+q2_gamma <- glmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion * FaceExpression | Vignette), 
+                  family = Gamma(link = "log"), # specifying the distribution = gamma with a log link
+                      data = q2_tidy) 
+
+# let's simplify the model starting from dropping interaction terms just like what i did to the LMM, and then use summary() to systematically drop those with small variances.
+```
+
+```{r}
+#by following the procedure identified above, i had to drop all the slopes
+q2_gamma <- glmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1  | Subject) + 
+                        (1 | Vignette), 
+                  family = Gamma(link = "log"),
+                      data = q2_tidy) 
+
+summary(q2_gamma)
+# To include the slopes and control for the increased type 1 error rate drived from the simplification of the model, i have couple of choices, for example, transform the data or set  nAGQ = 0 for a easier fit. The former should be avoided due to the nature of our DV, which is reaction time in this case. transforming data could lead to misinterpretation and alterations of the relationships between variables (Manikandan, 2010). the latter, setting nAGQ = 0, can undermine the accuracy of parameter estimates, which is only suggested as a last resort when the model could not converge at all. However, in this case, too many random effect terms were dropped for the fit of the model, which can dramatically increase type 1 false positive error (Kliegl et al., 2011). Furthermore, the effect of the optimizer used by "nAGQ=0" remains a debate that whether it can affect the model in ordinary settings in a significantly worrisome way (Bates et al., 2015). Therefore, to avoid increasing the type 1 error too much, I chose to go for nAGQ = 0.
+```
+
+
+```{r}
+q2_gamma <- glmer(RT ~ StoryEmotion * FaceExpression + 
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion * FaceExpression | Vignette), 
+                  family = Gamma(link = "log"),
+                  nAGQ = 0,
+                      data = q2_tidy)  #hooray, so the model successfully converged
+
+
+summary(q2_gamma)
+
+
+# it can be seen that the interaction is constantly there.
+```
+
+```{r}
+# same as the LMM
+summary(q2_lmm)
+
+
+# therefore, it doesn't matter which model i report since the effects are similar
+```
+
+```{r}
+# however, I still want to see which model is better fit. I chose to use AIC values since they don't require nested models.
+
+AIC(q2_gamma) 
+```
+
+```{r}
+
+AIC(q2_lmm)
+
+# it shows that gamma model is better
+```
+
+### Assumption check
+Checking the assumption of normality of residuals here
+(same as q1)
+```{r}
+
+ypred = predict(q2_gamma) 
+
+residuals = residuals(q2_gamma, type = 'deviance') 
+
+plot(ypred, residuals) 
+
+hist(residuals)
+
+# yes, so this looks good.
+```
+
+
+### Liklihood ratio tests
+```{r}
+# just like Q1, i am going to run a liklihood ratio test to see if inlcuding the fixed effects shows better fit
+
+q2_gamma_null <- glmer(RT ~  
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion * FaceExpression | Vignette), 
+                  family = Gamma(link = "log"),
+                  nAGQ = 0,
+                      data = q2_tidy)  # build a null model first
+
+
+anova(q2_gamma, q2_gamma_null) # running the liklihood ratio test
+
+
+# it seems that the AIC provides strong support to the full model while BIC provides okay support for the null model. The chi-square says the full model is better. Therefore, i am going to report the full one. 
+
+```
+
+### Pairwise comparisons
+
+```{r}
+# First, i am going to run pairwise comparison on the LMM. Then i am going to run it on gamma model to compare the results
+
+emmeans(q2_lmm, pairwise ~ StoryEmotion*FaceExpression) # running pairwise comparison. 
+
+
+# it seems that apart from "anger anger - fear fear" and "fear anger - anger fear", other are all found significant. This means consistency of the emotions in vignettes and faces has an effect on reaction time since all the comparisons between inconsistent and consistent conditions are significant while comparisons between consistent conditions and comparisons between inconsistent conditions are not found significant.
+```
+
+```{r}
+emmeans(q2_gamma, pairwise ~ StoryEmotion*FaceExpression, adjust = "none")
+
+# so the results are similar, i am going to report the gamma since it has better fit
+```
+
+### Interaction plot
+```{r}
+#making an interaction plot to visualise the interaction
+ggplot(q2_summary, aes(x = StoryEmotion, 
+                       y = meanRT, 
+                       group = FaceExpression, 
+                       shape = FaceExpression)) + # mapping the data onto aes
+  geom_point(size = 3) + # adding points to illustrate the mean RT in each condition
+  geom_line(aes(linetype = FaceExpression)) + #linking the dots 
+  scale_y_continuous(name = "Mean Reaction Time") + #changing title for y-axis
+  theme_classic() # changing the theme
+
+```
+
+
+## If we had predefined outlier exclusion criteria 
+Furthermore, in this case, if we had predefined outlier exclusion criteria, the comparison between the null and full gamma models should be more obvious, indicating a greater significance of the fixed effects, due to a distribution closer to gamma.
+
+i am using criteria suggested by Wickham and Wickham (2016) and Berger and Kiefer (2021) as mentioned above in the outlier exclusion part. 
+
+```{r}
+descdist(q2_outlier_removed$RT)  
+descdist(q2_tidy$RT)
+
+# the cullen and frey plot shows that the distribution should be closer to gamma if we had predefined outlier exclusion criteria
+
+q2_gamma_null_outlier_removed <- glmer(RT ~  
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion * FaceExpression | Vignette), 
+                  family = Gamma(link = "log"),
+                  nAGQ = 0,
+                      data = q2_outlier_removed)  
+
+q2_gamma_outlier_removed <-  glmer(RT ~ StoryEmotion * FaceExpression +
+                        (1 + StoryEmotion * FaceExpression | Subject) + 
+                        (1 + StoryEmotion * FaceExpression | Vignette), 
+                  family = Gamma(link = "log"),
+                  nAGQ = 0,
+                      data = q2_outlier_removed) 
+
+anova(q2_gamma_null_outlier_removed, q2_gamma_outlier_removed) # the likelihood ratio test suggests a greater significance of the fixed effects.
+
+
+AIC(q2_gamma_outlier_removed)
+
+AIC(q2_gamma) 
+
+
+
+# the AIC values also indicate that the outlier removed model is better fit
+
+
+
+# However, We don't have predefined criteria here so I am going to just report the model based on the data that has not gone through outlier exclusion.
+```
+##### To examine the effects of story emotion and facial expression on reaction times (RT), we employed a generalized linear mixed-effects model (GLMM) utilizing a Gamma distribution with a log link function. This approach was selected due to the positive skewness of the RT data and the necessity to model the variability across both subjects and vignettes within our dataset. The model was successfully fitted to the data using the lme4 package (v.1.1–27.1) in R, with the Adaptive Gauss-Hermite Quadrature approximation method set to nAGQ = 0 to facilitate convergence. The choice of nAGQ = 0 was pivotal in handling the model's complexity and computational demand, as recommended by Bates et al. (2015) and further supported by computational efficiency studies (e.g., Cagnone & Bartolucci, 2013). The model included random slopes and intercepts for both story emotion and face expression. Estimates were extracted with emmeans package (v.1.7.0).
+
+##### The fixed effect revealed a significant interaction between Story Emotion and Face Expression (Δ = -0.51, SE = 0.09, p < 0.001), suggesting that the impact of facial expression on reaction time is modulated by the emotional context of the story. The main effects of stroy emotion (Δ = --40.86, SE = 95.81, p = .673) and face expression (Δ = -128.07, SE = 117.43, p = .284) were not found significant. This reveals an effect of emotion consistentcy across vignettes and faces on reaction time.
+
+
+
+# References 
+
+Allen M, Poggiali D, Whitaker K et al. Raincloud plots: a multi-platform tool for robust data visualization [version 2; peer review: 2 approved]. Wellcome Open Res 2021, 4:63 (https://doi.org/10.12688/wellcomeopenres.15191.2)
+
+Berger, A., & Kiefer, M. (2021). Comparison of Different Response Time Outlier Exclusion Methods: A Simulation Study. Front Psychol, 12, 675558. https://doi.org/10.3389/fpsyg.2021.675558 
+
+Brown VA. An Introduction to Linear Mixed-Effects Modeling in R. Advances in Methods and Practices in Psychological Science. 2021;4(1). doi:10.1177/2515245920960351
+
+Burnham, K. P., & Anderson, D. R. (2004). Multimodel inference: understanding AIC and BIC in model selection. Sociological Methods & Research, 33(2), 261-304.
+
+Cagnone, S., & Bartolucci, F. (2013). Adaptive quadrature for likelihood inference on dynamic latent variable models for time-series and panel data. 
+
+
+Kliegl, R., Wei, P., Dambacher, M., Yan, M., & Zhou, X. (2011, 2011-January-05). Experimental Effects and Individual Differences in Linear Mixed Models: Estimating the Relationship between Spatial, Object, and Attraction Effects in Visual Attention [Original Research]. Frontiers in Psychology, 1. https://doi.org/10.3389/fpsyg.2010.00238 
+
+Li, B., & Babu, G. J. (2019). A graduate course on statistical inference. Springer. 
+
+Manikandan, S. (2010). Data transformation. Journal of Pharmacology and Pharmacotherapeutics, 1(2), 126. 
+
+Schielzeth, H., Dingemanse, N. J., Nakagawa, S., Westneat, D. F., Allegue, H., Teplitsky, C., Réale, D., Dochtermann, N. A., Garamszegi, L. Z., & Araya-Ajoy, Y. G. (2020). Robustness of linear mixed-effects models to violations of distributional assumptions. Methods in ecology and Evolution, 11(9), 1141-1152. https://doi.org/https://doi.org/10.1111/2041-210X.13434 
+
+Raftery, A. E. (1999). Bayes factors and BIC: Comment on “A critique of the Bayesian information criterion for model selection”. Sociological Methods & Research, 27(3), 411-427. 
+
+Wickham, H., & Wickham, H. (2016). Data analysis. Springer. 
+
+Wiens, B. L. (1999). When log-normal and gamma models give different results: a case study. The American Statistician, 53(2), 89-93. 
+
+ 
+
+
+
+
+
+
+
+
+
