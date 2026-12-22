@@ -1,0 +1,2 @@
+# Reaction-Time-Analysis-Emotional-Context-Cross-modal-Congruency
+Coursework for 'Advanced Data Skills, Open Science and Reproducibility' at Manchester. Received the highest score in course history- 95. Analysed two experimental reaction-time datasets (1,483 trials in total): an emotion-context comparison (574 observations; 24 participants and 24 items) and a 2 × 2 story-emotion × facial-expression design (909 observations; 32 participants and 32 scenario stimuli).
